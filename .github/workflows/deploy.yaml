@@ -77,7 +77,7 @@ jobs:
           digest=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
           [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
           docker logout
-          docker manifest inspect "$repo@$digest" >/dev/null
+          docker buildx imagetools inspect "$repo@$digest" >/dev/null
           echo "image=$repo@$digest" >> "$GITHUB_OUTPUT"
           echo "[Docker Hub](https://hub.docker.com/r/$DOCKERHUB_USERNAME/rakbaca/tags) · $tag" >> "$GITHUB_STEP_SUMMARY"
 
