@@ -1,0 +1,101 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rakbaca-db
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rakbaca
+spec:
+  replicas: 1
+  # Hanya satu proses yang menulis database SQLite saat pembaruan.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: rakbaca
+  template:
+    metadata:
+      labels:
+        app: rakbaca
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: izin-data
+          image: __APP_IMAGE__
+          command: ["chown", "1000:1000", "/data"]
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN]
+          volumeMounts:
+            - name: sqlite
+              mountPath: /data
+      containers:
+        - name: rakbaca
+          image: __APP_IMAGE__
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: COOKIE_SECURE
+              value: "true"
+            - name: RELEASE_SHA
+              value: "__REVISION__"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: sqlite
+              mountPath: /data
+      volumes:
+        - name: sqlite
+          persistentVolumeClaim:
+            claimName: rakbaca-db
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rakbaca
+spec:
+  selector:
+    app: rakbaca
+  ports:
+    - port: 80
+      targetPort: http

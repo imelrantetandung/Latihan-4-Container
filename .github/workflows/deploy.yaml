@@ -1,0 +1,107 @@
+name: RakBaca
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_only:
+        description: "Hanya unggah image ke Docker Hub, lewati AWS"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rakbaca-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Uji aplikasi dan skrip deployment
+        run: |
+          npm ci --prefix app --ignore-scripts
+          npm test --prefix app
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          bash -n scripts/deploy.sh
+          shellcheck scripts/*.sh
+      - name: Bangun dan uji container
+        run: |
+          docker build -t rakbaca:test app
+          docker run -d --name rakbaca-test -p 127.0.0.1:3000:3000 rakbaca:test
+          trap 'docker logs rakbaca-test; docker rm -f rakbaca-test' EXIT
+          curl -fsS --retry 8 --retry-all-errors --retry-delay 2 http://127.0.0.1:3000/health | grep -x OK
+          curl -fsS http://127.0.0.1:3000/api/buku | jq -e 'length > 0'
+      - name: Simpan image hasil build
+        if: github.event_name == 'push'
+        run: docker save rakbaca:test | gzip -1 > rakbaca.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: rakbaca-image
+          path: rakbaca.tar.gz
+          retention-days: 7
+          compression-level: 0
+      - name: Uji Minikube, HTTPS lokal dan penyimpanan setelah restart pod
+        run: bash scripts/test-minikube.sh
+      - name: Unggah image dan periksa akses publik
+        id: publish
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.AUTO_DEPLOY == 'true'))
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          : "${DOCKERHUB_USERNAME:?Isi variable DOCKERHUB_USERNAME di GitHub}"
+          : "${DOCKERHUB_TOKEN:?Isi secret DOCKERHUB_TOKEN di GitHub}"
+          repo="docker.io/$DOCKERHUB_USERNAME/rakbaca"
+          tag="$repo:$GITHUB_SHA"
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+          docker tag rakbaca:test "$tag"
+          docker push "$tag"
+          digest=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker logout
+          docker manifest inspect "$repo@$digest" >/dev/null
+          echo "image=$repo@$digest" >> "$GITHUB_OUTPUT"
+          echo "[Docker Hub](https://hub.docker.com/r/$DOCKERHUB_USERNAME/rakbaca/tags) · $tag" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.image != '' && !inputs.publish_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Hubungkan AWS
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+      - name: Buat atau perbarui EC2, jalankan Minikube dan periksa HTTPS
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}
+        run: bash scripts/deploy.sh

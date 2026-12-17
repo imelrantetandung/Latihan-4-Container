@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>RakBaca</title>
+
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+    <header>
+        <h2>📚 RakBaca</h2>
+
+        <nav>
+            <a href="#katalog">Katalog</a>
+            <a href="#peminjaman">Pinjaman Saya</a>
+        </nav>
+    </header>
+
+    <main>
+
+        <section class="banner">
+            <h1>Temukan Buku Favoritmu</h1>
+
+            <p>
+                Jelajahi koleksi buku dan pinjam
+                selama 7 hari.
+            </p>
+
+            <input
+                type="text"
+                id="search"
+                placeholder="Cari judul atau penulis..."
+            >
+        </section>
+
+        <section id="katalog">
+            <h2>Katalog Buku</h2>
+
+            <div id="daftar-buku" class="grid">
+            </div>
+        </section>
+
+        <section id="peminjaman">
+            <h2>Pinjaman Saya</h2>
+
+            <div id="daftar-peminjaman">
+            </div>
+        </section>
+
+    </main>
+
+    <footer>
+        <p>RakBaca — Sistem Peminjaman Buku</p>
+    </footer>
+
+    <script src="script.js"></script>
+
+</body>
+</html>
